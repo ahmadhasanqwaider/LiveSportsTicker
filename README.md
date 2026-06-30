@@ -16,12 +16,7 @@
 ---
 
 ## 🎥 Demo Video
-
-[[![Demo Video](https://img.youtube.com/vi/XXXXXXXXXXX/0.jpg)](https://youtu.be/XXXXXXXXXXX)
-
-**رابط الفيديو:** [https://youtu.be/XXXXXXXXXXX](https://youtu.be/XXXXXXXXXXX)
-
----](https://youtu.be/FGgmCjGZkvY)
+https://youtu.be/FGgmCjGZkvY
 
 ## 📖 Project Overview
 
