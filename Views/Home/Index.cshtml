@@ -1,0 +1,254 @@
+﻿@{
+    ViewData["Title"] = "Live Sports Ticker";
+}
+
+<div class="container mt-4">
+    <h1 class="text-center">⚽ Live Sports Ticker</h1>
+    <h3 class="text-center text-muted">Real Madrid vs Barcelona</h3>
+
+    <div class="row mt-4">
+        <div class="col-md-6 offset-md-3">
+            <div class="card">
+                <div class="card-header bg-primary text-white text-center">
+                    <h4>Live Score</h4>
+                </div>
+                <div class="card-body text-center">
+                    <h2 id="scoreDisplay">0 - 0</h2>
+                    <h5 id="minuteDisplay">الدقيقة 0</h5>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-3">
+        <div class="col-6">
+            <div class="card bg-light">
+                <div class="card-body text-center">
+                    <h6 class="text-primary">ريال مدريد</h6>
+                    <h4 id="homeProbDisplay">50%</h4>
+                    <div class="progress">
+                        <div id="homeProbBar" class="progress-bar bg-primary" style="width:50%">50%</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6">
+            <div class="card bg-light">
+                <div class="card-body text-center">
+                    <h6 class="text-danger">برشلونة</h6>
+                    <h4 id="awayProbDisplay">50%</h4>
+                    <div class="progress">
+                        <div id="awayProbBar" class="progress-bar bg-danger" style="width:50%">50%</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-4">
+        <div class="col-md-8 offset-md-2">
+            <div class="card">
+                <div class="card-header bg-success text-white">
+                    <h5>📋 أحداث المباراة</h5>
+                </div>
+                <div class="card-body" id="eventsList" style="max-height: 300px; overflow-y: auto;">
+                    <p class="text-muted">في انتظار بدء المباراة...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-3">
+        <div class="col-md-4 offset-md-4 text-center">
+            <button id="reconnectBtn" class="btn btn-warning">🔄 إعادة الاتصال</button>
+            <span id="statusBadge" class="badge bg-success ms-2">متصل</span>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+        let homeGoals = 0;
+        let awayGoals = 0;
+        let eventSource = null;
+
+        function connectSSE() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+
+            updateStatus('جاري الاتصال...', 'warning');
+            eventSource = new EventSource('/api/sse/scorefeed');
+
+            eventSource.onopen = function() {
+                console.log('✅ الاتصال مفتوح');
+                reconnectAttempts = 0;
+                updateStatus('متصل', 'success');
+            };
+
+            eventSource.onmessage = function(event) {
+                console.log('📩 رسالة:', event.data);
+                try {
+                    const data = JSON.parse(event.data);
+                    updateUI(data);
+                } catch (e) {
+                    console.error('خطأ:', e);
+                }
+            };
+
+            eventSource.onerror = function() {
+                console.log('❌ خطأ في الاتصال');
+                eventSource.close();
+                updateStatus('انقطع الاتصال', 'danger');
+                handleReconnect();
+            };
+        }
+
+        function updateUI(data) {
+
+    console.log('🔄 معالجة:', data);
+
+    // الحالة الأولية
+    if (data.type === 'InitialState') {
+
+        const score = data.score;
+
+        if ((score.Minute ?? 0) === 0) {
+
+            homeGoals = 0;
+            awayGoals = 0;
+
+            document.getElementById('eventsList').innerHTML =
+                '<p class="text-muted">في انتظار أحداث المباراة...</p>';
+        }
+
+        homeGoals = Number(score.HomeGoals ?? 0);
+        awayGoals = Number(score.AwayGoals ?? 0);
+
+        document.getElementById('scoreDisplay').textContent =
+            `${homeGoals} - ${awayGoals}`;
+
+        document.getElementById('minuteDisplay').textContent =
+            `الدقيقة ${score.Minute ?? 0}`;
+
+        return;
+    }
+
+    // تحديث النتيجة من السيرفر مباشرة
+    if (data.Score) {
+
+        homeGoals = Number(data.Score.HomeGoals ?? 0);
+        awayGoals = Number(data.Score.AwayGoals ?? 0);
+
+        document.getElementById('scoreDisplay').textContent =
+            `${homeGoals} - ${awayGoals}`;
+
+        // إعادة ضبط المباراة تلقائياً عند العودة للدقيقة صفر
+        if ((data.Score.Minute ?? 0) === 0) {
+
+            document.getElementById('eventsList').innerHTML =
+                '<p class="text-muted">في انتظار أحداث المباراة...</p>';
+        }
+    }
+
+    // تحديث الدقيقة
+    if (data.Minute !== undefined) {
+
+        document.getElementById('minuteDisplay').textContent =
+            `الدقيقة ${data.Minute}`;
+    }
+
+    // تحديث احتمالات الفوز
+    if (data.WinProbability) {
+
+        const homeProb =
+            Math.round((data.WinProbability.Home ?? 0.5) * 100);
+
+        const awayProb =
+            Math.round((data.WinProbability.Away ?? 0.5) * 100);
+
+        document.getElementById('homeProbDisplay').textContent =
+            `${homeProb}%`;
+
+        document.getElementById('awayProbDisplay').textContent =
+            `${awayProb}%`;
+
+        document.getElementById('homeProbBar').style.width =
+            `${homeProb}%`;
+
+        document.getElementById('homeProbBar').textContent =
+            `${homeProb}%`;
+
+        document.getElementById('awayProbBar').style.width =
+            `${awayProb}%`;
+
+        document.getElementById('awayProbBar').textContent =
+            `${awayProb}%`;
+    }
+
+    // إضافة الأحداث المهمة فقط
+    if (
+        data.Type === 'Goal' ||
+        data.Type === 'YellowCard' ||
+        data.Type === 'RedCard' ||
+        data.Type === 'Substitution'
+    ) {
+        addEventToList(data);
+    }
+}
+
+        function addEventToList(evt) {
+            var list = document.getElementById('eventsList');
+            
+            if (list.children.length === 1 && list.children[0].classList.contains('text-muted')) {
+                list.innerHTML = '';
+            }
+
+            var item = document.createElement('div');
+            var emoji = evt.Type === 'Goal' ? '⚽' : evt.Type === 'YellowCard' ? '🟨' : evt.Type === 'RedCard' ? '🟥' : '🔄';
+            var teamName = evt.Team === 'Home' ? 'ريال مدريد' : 'برشلونة';
+            
+            item.className = 'alert alert-' + (evt.Type === 'Goal' ? 'danger' : 'info') + ' mb-1 p-2';
+            item.innerHTML = '<strong>الدقيقة ' + evt.Minute + '</strong> - ' + emoji + ' ' + evt.Type + 
+                ' <span class="badge bg-primary">' + teamName + '</span>' +
+                ' <span class="badge bg-secondary">' + (evt.Player || 'غير معروف') + '</span>';
+
+            list.prepend(item);
+
+            while (list.children.length > 25) {
+                list.removeChild(list.lastChild);
+            }
+        }
+
+        function updateStatus(message, type) {
+            var badge = document.getElementById('statusBadge');
+            badge.textContent = message;
+            badge.className = 'badge bg-' + type + ' ms-2';
+        }
+
+        function handleReconnect() {
+            reconnectAttempts++;
+            if (reconnectAttempts <= maxReconnectAttempts) {
+                var delay = 3000 * reconnectAttempts;
+                updateStatus('محاولة ' + reconnectAttempts + '...', 'warning');
+                setTimeout(connectSSE, delay);
+            } else {
+                updateStatus('فشل - اضغط إعادة المحاولة', 'danger');
+            }
+        }
+
+        document.getElementById('reconnectBtn').addEventListener('click', function() {
+            reconnectAttempts = 0;
+            homeGoals = 0;
+            awayGoals = 0;
+            document.getElementById('scoreDisplay').textContent = '0 - 0';
+            document.getElementById('eventsList').innerHTML = '<p class="text-muted">في انتظار بدء المباراة...</p>';
+            connectSSE();
+        });
+
+        window.addEventListener('load', connectSSE);
+    </script>
+}
