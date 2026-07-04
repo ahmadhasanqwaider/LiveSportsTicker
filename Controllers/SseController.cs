@@ -18,68 +18,138 @@ public class SseController : ControllerBase
     [HttpGet("scorefeed")]
     public async Task GetScoreFeed(CancellationToken cancellationToken)
     {
-        Response.Headers.Append("Content-Type", "text/event-stream");
-        Response.Headers.Append("Cache-Control", "no-cache");
-        Response.Headers.Append("Connection", "keep-alive");
-
-        // إرسال الحالة الأولية
-        var score = _matchSimulator.GetCurrentScore();
-
-        var initialState = new
+        try
         {
-            type = "InitialState",
-            score
-        };
+            Response.Headers.Append("Content-Type", "text/event-stream");
+            Response.Headers.Append("Cache-Control", "no-cache");
+            Response.Headers.Append("Connection", "keep-alive");
 
-        await Response.WriteAsync(
-            $"data: {JsonSerializer.Serialize(initialState)}\n\n",
-            cancellationToken);
-
-        await Response.Body.FlushAsync(cancellationToken);
-
-        // إرسال آخر الأحداث
-        var recentEvents = _matchSimulator.GetRecentEvents(20);
-
-        foreach (var evt in recentEvents)
-        {
-            await Response.WriteAsync(
-                $"data: {JsonSerializer.Serialize(evt)}\n\n",
-                cancellationToken);
-
-            await Response.Body.FlushAsync(cancellationToken);
-        }
-
-        // البث المباشر
-        await foreach (var evt in _matchSimulator.GetEventStream(cancellationToken))
-        {
-            var currentScore = _matchSimulator.GetCurrentScore();
-
-            var evtWithProb = new
+            // إرسال الحالة الأولية
+            try
             {
-                evt.Id,
-                evt.Type,
-                evt.Team,
-                evt.Player,
-                evt.Minute,
+                var score = _matchSimulator.GetCurrentScore();
 
-                Score = currentScore,
-
-                evt.Timestamp,
-
-                WinProbability = new
+                var initialState = new
                 {
-                    Home = _matchSimulator.CalculateWinProbability("Home"),
-                    Away = _matchSimulator.CalculateWinProbability("Away")
+                    type = "InitialState",
+                    score
+                };
+
+                await Response.WriteAsync(
+                    $"data: {JsonSerializer.Serialize(initialState)}\n\n",
+                    CancellationToken.None);
+
+                await Response.Body.FlushAsync(CancellationToken.None);
+            }
+            catch (TaskCanceledException)
+            {
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            // إرسال آخر الأحداث
+            try
+            {
+                var recentEvents = _matchSimulator.GetRecentEvents(20);
+
+                foreach (var evt in recentEvents)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                        return;
+
+                    try
+                    {
+                        await Response.WriteAsync(
+                            $"data: {JsonSerializer.Serialize(evt)}\n\n",
+                            CancellationToken.None);
+
+                        await Response.Body.FlushAsync(CancellationToken.None);
+                    }
+                    catch (TaskCanceledException)
+                    {
+                        return;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
                 }
-            };
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"خطأ في إرسال الأحداث السابقة: {ex.Message}");
+            }
 
-            var json = JsonSerializer.Serialize(evtWithProb);
+            // البث المباشر
+            try
+            {
+                await foreach (var evt in _matchSimulator.GetEventStream(cancellationToken))
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                        return;
 
-            await Response.WriteAsync(
-                $"data: {json}\n\n",
-                cancellationToken);
+                    try
+                    {
+                        var currentScore = _matchSimulator.GetCurrentScore();
 
-            await Response.Body.FlushAsync(cancellationToken);
+                        var evtWithProb = new
+                        {
+                            evt.Id,
+                            evt.Type,
+                            evt.Team,
+                            evt.Player,
+                            evt.Minute,
+
+                            Score = currentScore,
+
+                            evt.Timestamp,
+
+                            WinProbability = new
+                            {
+                                Home = _matchSimulator.CalculateWinProbability("Home"),
+                                Away = _matchSimulator.CalculateWinProbability("Away")
+                            }
+                        };
+
+                        var json = JsonSerializer.Serialize(evtWithProb);
+
+                        await Response.WriteAsync(
+                            $"data: {json}\n\n",
+                            CancellationToken.None);
+
+                        await Response.Body.FlushAsync(CancellationToken.None);
+                    }
+                    catch (TaskCanceledException)
+                    {
+                        return;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (TaskCanceledException)
+            {
+                // تم قطع الاتصال من جانب العميل - إنهاء الاتصال بشكل طبيعي
+            }
+            catch (OperationCanceledException)
+            {
+                // تم إلغاء العملية - إنهاء الاتصال بشكل طبيعي
+            }
+            catch (Exception ex)
+            {
+                // معالجة الأخطاء الأخرى
+                Console.WriteLine($"خطأ في بث الأحداث: {ex.Message}");
+                Console.WriteLine($"تفاصيل الخطأ: {ex.StackTrace}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"خطأ عام في GetScoreFeed: {ex.Message}");
         }
     }
 }
