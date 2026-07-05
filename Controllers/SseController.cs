@@ -18,138 +18,44 @@ public class SseController : ControllerBase
     [HttpGet("scorefeed")]
     public async Task GetScoreFeed(CancellationToken cancellationToken)
     {
-        try
+        Response.Headers.Append("Content-Type", "text/event-stream");
+        Response.Headers.Append("Cache-Control", "no-cache");
+        Response.Headers.Append("Connection", "keep-alive");
+
+        // إرسال الحالة الأولية
+        var score = _matchSimulator.GetCurrentScore();
+        var initialState = new { type = "InitialState", score };
+        await Response.WriteAsync($"data: {JsonSerializer.Serialize(initialState)}\n\n");
+        await Response.Body.FlushAsync();
+
+        // إرسال الأحداث الأخيرة
+        var recentEvents = _matchSimulator.GetRecentEvents(20);
+        foreach (var evt in recentEvents)
         {
-            Response.Headers.Append("Content-Type", "text/event-stream");
-            Response.Headers.Append("Cache-Control", "no-cache");
-            Response.Headers.Append("Connection", "keep-alive");
-
-            // إرسال الحالة الأولية
-            try
-            {
-                var score = _matchSimulator.GetCurrentScore();
-
-                var initialState = new
-                {
-                    type = "InitialState",
-                    score
-                };
-
-                await Response.WriteAsync(
-                    $"data: {JsonSerializer.Serialize(initialState)}\n\n",
-                    CancellationToken.None);
-
-                await Response.Body.FlushAsync(CancellationToken.None);
-            }
-            catch (TaskCanceledException)
-            {
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            // إرسال آخر الأحداث
-            try
-            {
-                var recentEvents = _matchSimulator.GetRecentEvents(20);
-
-                foreach (var evt in recentEvents)
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-
-                    try
-                    {
-                        await Response.WriteAsync(
-                            $"data: {JsonSerializer.Serialize(evt)}\n\n",
-                            CancellationToken.None);
-
-                        await Response.Body.FlushAsync(CancellationToken.None);
-                    }
-                    catch (TaskCanceledException)
-                    {
-                        return;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"خطأ في إرسال الأحداث السابقة: {ex.Message}");
-            }
-
-            // البث المباشر
-            try
-            {
-                await foreach (var evt in _matchSimulator.GetEventStream(cancellationToken))
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-
-                    try
-                    {
-                        var currentScore = _matchSimulator.GetCurrentScore();
-
-                        var evtWithProb = new
-                        {
-                            evt.Id,
-                            evt.Type,
-                            evt.Team,
-                            evt.Player,
-                            evt.Minute,
-
-                            Score = currentScore,
-
-                            evt.Timestamp,
-
-                            WinProbability = new
-                            {
-                                Home = _matchSimulator.CalculateWinProbability("Home"),
-                                Away = _matchSimulator.CalculateWinProbability("Away")
-                            }
-                        };
-
-                        var json = JsonSerializer.Serialize(evtWithProb);
-
-                        await Response.WriteAsync(
-                            $"data: {json}\n\n",
-                            CancellationToken.None);
-
-                        await Response.Body.FlushAsync(CancellationToken.None);
-                    }
-                    catch (TaskCanceledException)
-                    {
-                        return;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
-                }
-            }
-            catch (TaskCanceledException)
-            {
-                // تم قطع الاتصال من جانب العميل - إنهاء الاتصال بشكل طبيعي
-            }
-            catch (OperationCanceledException)
-            {
-                // تم إلغاء العملية - إنهاء الاتصال بشكل طبيعي
-            }
-            catch (Exception ex)
-            {
-                // معالجة الأخطاء الأخرى
-                Console.WriteLine($"خطأ في بث الأحداث: {ex.Message}");
-                Console.WriteLine($"تفاصيل الخطأ: {ex.StackTrace}");
-            }
+            await Response.WriteAsync($"data: {JsonSerializer.Serialize(evt)}\n\n");
+            await Response.Body.FlushAsync();
         }
-        catch (Exception ex)
+
+        // التدفق المستمر
+        await foreach (var evt in _matchSimulator.GetEventStream(cancellationToken))
         {
-            Console.WriteLine($"خطأ عام في GetScoreFeed: {ex.Message}");
+            var homeProb = _matchSimulator.CalculateWinProbability("Home");
+            var awayProb = _matchSimulator.CalculateWinProbability("Away");
+
+            var evtWithProb = new
+            {
+                evt.Id,
+                Type = evt.Type,
+                Team = evt.Team,
+                Player = evt.Player,
+                Minute = evt.Minute,
+                Timestamp = evt.Timestamp,
+                WinProbability = new { Home = homeProb, Away = awayProb }
+            };
+
+            var json = JsonSerializer.Serialize(evtWithProb);
+            await Response.WriteAsync($"data: {json}\n\n");
+            await Response.Body.FlushAsync();
         }
     }
 }
